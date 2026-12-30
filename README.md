@@ -27,10 +27,11 @@ Your normal Stremio stays as it is, with its own shortcut. Only one of the two c
 - Cleaner subtitles, and a button that fixes subtitles that are out of sync
 - Its own right-click menu, profile card and drop-down menus
 
-| | |
-|---|---|
-| ![A show](pictures/show.jpg) | ![A film](pictures/film.jpg) |
-| ![Discover](pictures/discover.jpg) | |
+![A show](pictures/show.jpg)
+
+![A film](pictures/film.jpg)
+
+![Discover](pictures/discover.jpg)
 
 ## Update or remove
 
