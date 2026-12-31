@@ -13,6 +13,91 @@
   const cssUrl = (u) => `url("${String(u).replace(/["\\\n]/g, encodeURIComponent)}")`;
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
+  /* ---------- Arabic ----------
+     With Stremio set to Arabic, everything runs from right to left. arabic.js holds the words, the
+     helper serves both style sheets turned around, and `side` turns the sums here. The player keeps
+     its own direction: time runs from left to right there. */
+  const AR = window.showcaseArabic;
+  const language = () => { try { return (localStorage.getItem('profile').match(/"interfaceLanguage":"([^"]*)"/) || [])[1] || ''; } catch { return ''; } };
+  const isArabic = () => !!AR && /^ar/i.test(language());
+  const arabic = isArabic();
+  const side = arabic ? -1 : 1;
+  const AUTO = arabic ? ' dir="auto"' : ''; // For names and plots, which can be in any language
+  const DATES = arabic ? 'ar-EG-u-ca-gregory-nu-latn' : 'en-US';
+  // Keeps a name in other letters from mixing up the order of the words around it.
+  const iso = (x) => (arabic && x ? `${/\p{L}/u.test(x) ? '\u2068' : '\u2067'}${x}\u2069` : x);
+  const tr = (text, ...v) => {
+    const w = arabic && AR.words[text];
+    if (typeof w === 'function') return w(...v);
+    return (w || text).replace(/\{(\d)\}/g, (_, n) => (/\p{L}/u.test(v[n]) && !/\u2068/.test(v[n]) ? iso(v[n]) : v[n]));
+  };
+  const years = (x) => (arabic && x ? `\u2067${String(x).replace(/-/g, '–')}\u2069` : x);
+  const kinds = (list) => (arabic ? list.map((g) => AR.genres[g] || g) : list);
+  let turnPage = () => {};
+  if (arabic) {
+    root.lang = 'ar';
+    root.classList.add('sc-ar');
+    const sheets = $$('link[rel~="stylesheet"]').filter((x) => /\/(main|showcase)\.css(\?|$)/.test(x.href)).map((x) => {
+      const y = document.createElement('link');
+      y.rel = 'stylesheet';
+      y.href = `${x.href}${x.href.includes('?') ? '&' : '?'}rtl`;
+      x.after(y);
+      return [x, y];
+    });
+    turnPage = () => {
+      const to = document.body && $(part('player-container')) ? 'ltr' : 'rtl';
+      if (root.dir === to) return;
+      root.dir = to;
+      for (const [x, y] of sheets) { x.media = to === 'ltr' ? 'all' : 'not all'; y.media = to === 'rtl' ? 'all' : 'not all'; }
+    };
+    turnPage();
+    // Stremio asks for "ar-AR" dates. Keep the figures the same everywhere: 2026, not ٢٠٢٦.
+    const plain = (l) => (/^ar\b/i.test(String(Array.isArray(l) ? l[0] : l)) ? DATES : l);
+    for (const k of ['DateTimeFormat', 'NumberFormat', 'RelativeTimeFormat']) {
+      Intl[k] = new Proxy(Intl[k], { construct: (T, [l, o]) => new T(plain(l), o), apply: (T, _, [l, o]) => new T(plain(l), o) });
+    }
+    for (const k of ['toLocaleString', 'toLocaleDateString', 'toLocaleTimeString']) {
+      const was = Date.prototype[k];
+      Date.prototype[k] = function (l, o) { return was.call(this, plain(l), o); };
+    }
+  }
+  // From right to left, browsers count scrolling below zero. These rows give the distance from their
+  // beginning instead, which is what Stremio's arrows and the dragging here expect.
+  const levelled = new WeakSet();
+  const level = (el) => {
+    if (!arabic || !el || levelled.has(el)) return el;
+    levelled.add(el);
+    const own = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollLeft');
+    Object.defineProperty(el, 'scrollLeft', { configurable: true, get() { return Math.abs(own.get.call(el)); }, set(x) { own.set.call(el, root.dir === 'rtl' ? -x : x); } });
+    // Chrome jumps ahead when a right-to-left row grows while it glides, so it is moved here, step by step.
+    let gliding = 0;
+    const stop = () => { cancelAnimationFrame(gliding); gliding = 0; };
+    el.scrollBy = (o) => {
+      const from = el.scrollLeft;
+      const to = Math.max(0, Math.min(el.scrollWidth - el.clientWidth, from + (o.left || 0)));
+      stop();
+      if (o.behavior !== 'smooth' || calm.matches || Math.abs(to - from) < 1) { el.scrollLeft = to; return; }
+      const start = performance.now();
+      const step = (now) => {
+        const p = Math.min(1, Math.max(0, (now - start) / 480));
+        el.scrollLeft = from + (to - from) * (1 - (1 - p) ** 3);
+        gliding = p < 1 ? requestAnimationFrame(step) : 0;
+      };
+      gliding = requestAnimationFrame(step);
+    };
+    ['pointerdown', 'wheel'].forEach((k) => el.addEventListener(k, stop, { passive: true }));
+    let was = el.scrollLeft;
+    let wide = el.scrollWidth;
+    el.addEventListener('scroll', () => {
+      const grown = el.scrollWidth - wide;
+      const jump = el.scrollLeft - was - grown;
+      if (grown > 0 && was > 0 && Math.abs(jump) < Math.min(grown, el.clientWidth) * .6) el.scrollLeft -= grown; // The same jump, under a wheel or a touchpad.
+      was = el.scrollLeft;
+      wide = el.scrollWidth;
+    }, { passive: true });
+    return el;
+  };
+
   const PATHS = {
     synced: '<path d="M4 12h2l2-5 4 10 3-7 1.5 2H20"/>',
     menu: '<circle cx="8" cy="8" r="2.1"/><circle cx="16" cy="8" r="2.1"/><circle cx="8" cy="16" r="2.1"/><circle cx="16" cy="16" r="2.1"/>',
@@ -42,6 +127,7 @@
     belloff: '<path d="M6.500 16.500V11a5.500 5.500 0 0 1 11 0v5.500l1.500 1.500H5zM10.200 20.500h3.600M4 4l16 16"/>',
     skip: '<path d="M5 6.200v11.600L13.200 12zM13.200 6.200v11.600L21.400 12z" fill="currentColor"/>',
   };
+  if (arabic) for (const n of ['back', 'episodes', 'library']) PATHS[n] = `<g transform="matrix(-1 0 0 1 24 0)">${PATHS[n]}</g>`;
   const icon = (n) => `<svg viewBox="0 0 24 24" aria-hidden="true" fill="${n === 'menu' ? 'currentColor' : 'none'}" stroke="${n === 'menu' ? 'none' : 'currentColor'}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${PATHS[n]}</svg>`;
 
   const MENU = [
@@ -76,7 +162,7 @@
         n.classList.add('in');
         if (fade.way) { // Going to another season: the picture comes from that side.
           const late = performance.now() - (fade.since ||= performance.now());
-          if (late < 1000) n.animate([{ transform: `translateX(${fade.way * 3}%) scale(1.07)` }, { transform: 'none' }], { duration: 1000, easing: 'cubic-bezier(.22, 1, .36, 1)' }).currentTime = late;
+          if (late < 1000) n.animate([{ transform: `translateX(${fade.way * side * 3}%) scale(1.07)` }, { transform: 'none' }], { duration: 1000, easing: 'cubic-bezier(.22, 1, .36, 1)' }).currentTime = late;
         }
         setTimeout(() => { while (n.parentNode === el && el.firstChild !== n) el.firstChild.remove(); }, 1100);
       };
@@ -106,9 +192,9 @@
   /* ---------- Bubble menu ---------- */
   const nav = document.createElement('nav');
   nav.id = 'sc-nav';
-  nav.setAttribute('aria-label', 'Main menu');
-  nav.innerHTML = `<button type="button" class="sc-hub" aria-label="Open menu" aria-expanded="false">${icon('menu')}</button>
-    <div class="sc-items">${MENU.map(([id, name, ic, href]) => `<a href="${href}" data-id="${id}">${icon(ic)}<span>${name}</span></a>`).join('')}</div>`;
+  nav.setAttribute('aria-label', tr('Main menu'));
+  nav.innerHTML = `<button type="button" class="sc-hub" aria-label="${tr('Open menu')}" aria-expanded="false">${icon('menu')}</button>
+    <div class="sc-items">${MENU.map(([id, name, ic, href]) => `<a href="${href}" data-id="${id}">${icon(ic)}<span>${tr(name)}</span></a>`).join('')}</div>`;
   const hub = $('.sc-hub', nav);
   const links = $$('a', nav);
   let closing;
@@ -153,22 +239,24 @@
       if (cur) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
       if (!own || id === 'search') return;
       const mine = $$('a', own).find((x) => (x.getAttribute('href') || '').replace(/^#\/?/, '') === a.getAttribute('href').replace(/^#\/?/, ''));
-      if (mine) { const own1 = mine.title || mine.textContent; const t = { Board: "Home", Addons: "Add-ons" }[own1] || own1; if (t && $('span', a).textContent !== t) $('span', a).textContent = t; }
+      if (mine && !arabic) { const own1 = mine.title || mine.textContent; const t = { Board: "Home", Addons: "Add-ons" }[own1] || own1; if (t && $('span', a).textContent !== t) $('span', a).textContent = t; }
       a.hidden = !mine && id === 'addons';
     });
   };
 
   /* ---------- Home hero ---------- */
+  const inMinutes = (s) => { const h = String(s).match(/(\d+)\s*h\D*(\d*)/); return h ? h[1] * 60 + +h[2] : parseInt(s, 10) || 0; };
   const minutes = (s) => {
-    const n = parseInt(s, 10);
-    return !n ? '' : /h/.test(s) ? s : n < 60 ? `${n}m` : `${Math.floor(n / 60)}h ${String(n % 60).padStart(2, '0')}m`;
+    const n = inMinutes(s);
+    return !n ? '' : /h/.test(s) && !arabic ? s : n < 60 ? tr('{0}m', n) : tr('{0}h {1}m', Math.floor(n / 60), String(n % 60).padStart(2, '0'));
   };
+  const lasting = (s) => (arabic && inMinutes(s) ? tr('{0} min', inMinutes(s)) : s);
   const link = (m) => m.deepLinks?.metaDetailsVideos || m.deepLinks?.metaDetailsStreams || '#/';
   const facts = (m) => {
     const tag = (c) => (m.links || []).filter((l) => l.category === c).map((l) => l.name);
     const score = tag('imdb')[0];
-    return [m.releaseInfo, minutes(m.runtime), tag('Genres').slice(0, 2).join(', ')].filter(Boolean).map((x) => `<span>${esc(x)}</span>`).join('')
-      + (score ? `<span class="sc-star" aria-label="IMDb rating ${esc(score)}">★ ${esc(score)}</span>` : '');
+    return [years(m.releaseInfo), minutes(m.runtime), kinds(tag('Genres').slice(0, 2)).join(tr(', '))].filter(Boolean).map((x) => `<span>${esc(x)}</span>`).join('')
+      + (score ? `<span class="sc-star" aria-label="${tr('IMDb rating {0}', esc(score))}">★ ${esc(score)}</span>` : '');
   };
   const pickHero = async () => {
     const board = await window.core.getState('board');
@@ -183,7 +271,7 @@
 
   const hero = document.createElement('section');
   hero.id = 'sc-hero';
-  hero.setAttribute('aria-label', 'Featured');
+  hero.setAttribute('aria-label', tr('Featured'));
   hero.innerHTML = '<div class="sc-frame"><div class="sc-art"></div><div class="sc-info"></div></div><div class="sc-shelf"></div>';
   const artEl = $('.sc-art', hero);
   const art = fader(artEl);
@@ -200,20 +288,20 @@
     art(large(m.background));
     if (route() === 'board') glow(small(m.background));
     info.innerHTML = infoOf(m);
-    $('img', info).addEventListener('error', (e) => { e.target.replaceWith(Object.assign(document.createElement('strong'), { textContent: m.name })); });
+    $('img', info).addEventListener('error', (e) => { e.target.replaceWith(Object.assign(document.createElement('strong'), { textContent: m.name, ...(arabic && { dir: 'auto' }) })); });
     paintAdd();
     $$('.sc-tile', shelf).forEach((x, k) => { x.classList.toggle('on', k === i); });
   };
   const infoOf = (m) => `<a class="sc-logo" href="${esc(link(m))}" title="${esc(m.name)}"><img src="${esc(m.logo)}" alt="${esc(m.name)}"></a>
       <p class="sc-facts">${facts(m)}</p>
-      <div class="sc-acts"><a class="sc-play" href="${esc(link(m))}">${icon('play')}<span>Watch</span></a>
+      <div class="sc-acts"><a class="sc-play" href="${esc(link(m))}">${icon('play')}<span>${tr('Watch')}</span></a>
       <button type="button" class="sc-add">${icon(m.inLibrary ? 'check' : 'plus')}</button></div>`;
   const paintAdd = () => {
     const m = films[at];
     const b = $('.sc-add', info);
     if (!m || !b || b.getAttribute("aria-pressed") === String(!!m.inLibrary)) return;
     b.innerHTML = icon(m.inLibrary ? 'check' : 'plus');
-    b.title = m.inLibrary ? 'Remove from library' : 'Add to library';
+    b.title = tr(m.inLibrary ? 'Remove from library' : 'Add to library');
     b.setAttribute('aria-label', b.title);
     b.setAttribute('aria-pressed', String(!!m.inLibrary));
   };
@@ -293,7 +381,7 @@
     const r = big?.getBoundingClientRect();
     if (r?.width) {
       root.style.setProperty('--sc-corner-top', `${Math.round(r.top + gone)}px`);
-      root.style.setProperty('--sc-corner-side', `${Math.round(innerWidth - r.right)}px`);
+      root.style.setProperty('--sc-corner-side', `${Math.round(arabic ? r.left : innerWidth - r.right)}px`);
     }
     root.toggleAttribute('data-corner', !!r?.width);
     root.toggleAttribute('data-below', gone > 90);
@@ -327,7 +415,7 @@
       // "tt123:1:4" is season 1, episode 4; "kitsu:7442:5" is only episode 5.
       const ep = id && video.startsWith(`${id}:`) ? video.slice(id.length + 1).match(/^(?:(\d+):)?(\d+)$/) : null;
       const label = one('title-label', card);
-      if (label) { if (ep) label.dataset.ep = ep[1] ? `Season ${ep[1]}, Episode ${ep[2]}` : `Episode ${ep[2]}`; else delete label.dataset.ep; }
+      if (label) { if (ep) label.dataset.ep = ep[1] ? tr('Season {0}, Episode {1}', ep[1], ep[2]) : tr('Episode {0}', ep[2]); else delete label.dataset.ep; }
       if (!/^tt\d+$/.test(id)) { wholePoster(); continue; }
       const bg = `https://images.metahub.space/background/small/${id}/img`;
       const logo = `https://images.metahub.space/logo/medium/${id}/img`;
@@ -364,8 +452,8 @@
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'sc-resume';
-    b.title = 'Resume';
-    b.setAttribute('aria-label', 'Resume');
+    b.title = tr('Resume');
+    b.setAttribute('aria-label', b.title);
     b.innerHTML = icon('play');
     pic.append(b);
   };
@@ -553,16 +641,16 @@
     const id = p.id || p._id || '';
     const ep = $('[data-ep]', card)?.dataset.ep;
     const v = p.episode;
-    const sub = v ? [v.season && `Season ${v.season}`, v.episode && `Episode ${v.episode}`].filter(Boolean).join(', ') : ep || [p.releaseInfo, { movie: 'Film', series: 'Series' }[p.type]].filter(Boolean).join(' · ');
+    const sub = v ? [v.season && tr('Season {0}', v.season), v.episode && tr('Episode {0}', v.episode)].filter(Boolean).join(tr(', ')) : ep || [years(p.releaseInfo), { movie: tr('Film'), series: tr('Series') }[p.type]].filter(Boolean).join(' · ');
     const poster = typeof p.poster === 'object' ? p.poster?.src : p.poster;
     const wide = !v && /^tt\d+$/.test(id) ? `https://images.metahub.space/background/small/${id}/img` : '';
     sheet.setAttribute('aria-label', p.name);
-    sheet.innerHTML = `<header><i style="background-image:${esc([wide, poster].filter(Boolean).map(cssUrl).join(','))}"></i><div><strong>${esc(p.name)}</strong>${sub ? `<small>${esc(sub)}</small>` : ''}</div></header>
-      ${list.map(([ic, label, , line], i) => `${line ? '<hr>' : ''}<button type="button" role="menuitem" data-n="${i}">${icon(ic)}<span>${esc(label)}</span></button>`).join('')}`;
+    sheet.innerHTML = `<header><i style="background-image:${esc([wide, poster].filter(Boolean).map(cssUrl).join(','))}"></i><div><strong${AUTO}>${esc(p.name)}</strong>${sub ? `<small>${esc(sub)}</small>` : ''}</div></header>
+      ${list.map(([ic, label, , line], i) => `${line ? '<hr>' : ''}<button type="button" role="menuitem" data-n="${i}">${icon(ic)}<span>${esc(tr(label))}</span></button>`).join('')}`;
     // Opens from the pointer, and always stays inside the window.
     const { offsetWidth: w, offsetHeight: h } = sheet;
     const edge = 12;
-    const right = at.x + w > innerWidth - edge;
+    const right = arabic ? at.x - w >= edge : at.x + w > innerWidth - edge; // It opens the way you read.
     const up = at.y + h > innerHeight - edge;
     const x = Math.min(Math.max(edge, right ? at.x - w : at.x), innerWidth - w - edge);
     const y = Math.min(Math.max(edge, up ? at.y - h : at.y), innerHeight - h - edge);
@@ -599,13 +687,13 @@
     const card = dots?.closest(part('meta-item-container'));
     if (!card) return;
     const r = dots.getBoundingClientRect();
-    if (openMenu(card, { x: r.right, y: r.bottom + 4, keys: e.detail === 0 })) { e.preventDefault(); e.stopPropagation(); }
+    if (openMenu(card, { x: arabic ? r.left : r.right, y: r.bottom + 4, keys: e.detail === 0 })) { e.preventDefault(); e.stopPropagation(); }
   }, true);
   menuEl.addEventListener('click', (e) => {
     const b = e.target.closest('[data-n]');
     if (!b) { if (!sheet.contains(e.target)) shutMenu(); return; }
     const act = menuActs[+b.dataset.n];
-    if (act.sure && !('sure' in b.dataset)) { b.dataset.sure = ''; $('span', b).textContent = act.sure; return; } // Asks once before it takes anything away.
+    if (act.sure && !('sure' in b.dataset)) { b.dataset.sure = ''; $('span', b).textContent = tr(act.sure); return; } // Asks once before it takes anything away.
     shutMenu();
     act(e);
   });
@@ -634,18 +722,18 @@
   const fadeView = fader(viewEl.firstChild, (url) => root.style.setProperty('--sc-pic', cssUrl(url)));
   const frontEl = document.createElement('section');
   frontEl.id = 'sc-front';
-  frontEl.setAttribute('aria-label', 'Episodes');
-  frontEl.innerHTML = `<div class="sc-words"><div class="sc-name"></div><p class="sc-when"></p><h1></h1><p class="sc-plot"></p><p class="sc-cast"></p>
+  frontEl.setAttribute('aria-label', tr('Episodes'));
+  frontEl.innerHTML = `<div class="sc-words"><div class="sc-name"></div><p class="sc-when"></p><h1${AUTO}></h1><p class="sc-plot"${AUTO}></p><p class="sc-cast"></p>
       <div class="sc-do"><button type="button" class="sc-go" data-do="play">${icon('play')}<span></span><small></small></button>
-      <button type="button" data-do="sources">${icon('episodes')}<span>Choose a source</span></button>
-      <button type="button" class="round" data-do="trailer" title="Trailer" aria-label="Trailer" hidden>${icon('trailer')}</button>
+      <button type="button" data-do="sources">${icon('episodes')}<span>${tr('Choose a source')}</span></button>
+      <button type="button" class="round" data-do="trailer" title="${tr('Trailer')}" aria-label="${tr('Trailer')}" hidden>${icon('trailer')}</button>
       <button type="button" class="round" data-do="library"></button>
-      <button type="button" class="round" data-do="about" title="About the show" aria-label="About the show">${icon('info')}</button></div></div>
-    <div class="sc-line"><div class="sc-seasons" role="group" aria-label="Season"></div><div class="sc-jumps" role="group" aria-label="Jump to episodes"></div>
-      <label class="sc-find">${icon('search')}<input type="text" placeholder="Find an episode" aria-label="Find an episode" spellcheck="false"></label></div>
+      <button type="button" class="round" data-do="about" title="${tr('About the show')}" aria-label="${tr('About the show')}">${icon('info')}</button></div></div>
+    <div class="sc-line"><div class="sc-seasons" role="group" aria-label="${tr('Season')}"></div><div class="sc-jumps" role="group" aria-label="${tr('Jump to episodes')}"></div>
+      <label class="sc-find">${icon('search')}<input type="text" placeholder="${tr('Find an episode')}" aria-label="${tr('Find an episode')}" spellcheck="false"></label></div>
     <div class="sc-track"></div>
-    <button type="button" class="sc-turn" data-turn="-1" aria-label="Earlier episodes">${icon('back')}</button><button type="button" class="sc-turn" data-turn="1" aria-label="Later episodes">${icon('back')}</button>
-    <p class="sc-lost">No episode by that name in this season.</p>
+    <button type="button" class="sc-turn" data-turn="-1" aria-label="${tr('Earlier episodes')}">${icon('back')}</button><button type="button" class="sc-turn" data-turn="1" aria-label="${tr('Later episodes')}">${icon('back')}</button>
+    <p class="sc-lost">${tr('No episode by that name in this season.')}</p>
     <p class="sc-soon" role="status"><i></i><span></span></p>`;
   const words = $('.sc-words', frontEl);
   const track = $('.sc-track', frontEl);
@@ -654,6 +742,7 @@
   const f = { id: '', season: null, list: [], shown: [], i: 0, shift: 0, unit: 1, tall: 900, meta: null, last: null, hide: false, got: new Set() };
   const kept = new Map(); // Which episode you were looking at, per season
   const lostEl = $('.sc-lost', frontEl);
+  $$('.sc-seasons, .sc-jumps', frontEl).forEach(level);
 
   const here = () => {
     const [path, query = ''] = location.hash.split('?');
@@ -721,7 +810,7 @@
     if (best !== first && await wide(best) && now()) fadeView(best);
   };
 
-  // Some logos carry empty space on their left or underneath; this says how much, so the lettering starts in line with the words.
+  // Some logos carry empty space in front or underneath; this says how much, so the lettering starts in line with the words.
   const emptyLeft = (u, under = false) => new Promise((done) => {
     const im = new Image();
     im.crossOrigin = 'anonymous';
@@ -735,7 +824,7 @@
         g.drawImage(im, 0, 0, w, h);
         const px = g.getImageData(0, 0, w, h).data;
         let x = 0;
-        while (x < w / 2 && !Array.from({ length: h }, (_, y) => px[(y * w + x) * 4 + 3]).some((a) => a > 60)) x++;
+        while (x < w / 2 && !Array.from({ length: h }, (_, y) => px[(y * w + (arabic ? w - 1 - x : x)) * 4 + 3]).some((a) => a > 60)) x++;
         let y = 0;
         if (under) while (y < h / 2 && !Array.from({ length: w }, (_, k) => px[((h - 1 - y) * w + k) * 4 + 3]).some((a) => a > 60)) y++;
         done(under ? [x / w >= 0.5 ? 0 : x / w, y / h >= 0.5 ? 0 : y / h, im.naturalWidth / im.naturalHeight] : x / w >= 0.5 ? 0 : x / w);
@@ -745,11 +834,11 @@
   });
 
   /* What an episode is to you */
-  const dayOf = (d) => { const t = d ? new Date(d) : null; return t && !Number.isNaN(+t) ? t.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : ''; };
+  const dayOf = (d, full = true) => { const t = d ? new Date(d) : null; return t && !Number.isNaN(+t) ? t.toLocaleDateString(DATES, { month: 'short', day: 'numeric', ...(full && { year: 'numeric' }) }) : ''; };
   const left = (v) => { const s = v.film ? v.state : f.last?.state; return s && s.video_id === v.id && s.duration > 0 && s.timeOffset > 0 ? Math.max(1, Math.ceil((s.duration - s.timeOffset) / 60000)) : 0; };
   const isNew = (v) => !v.watched && !v.upcoming && !(v.progress > 0) && Date.now() - Date.parse(v.released) < 14 * 864e5;
   const label = (v) => `${typeof v.episode === 'number' ? `${v.episode}. ` : ''}${v.short || v.title || v.id}`;
-  const seasonName = (n) => (n === 0 ? 'Specials' : `Season ${n}`);
+  const seasonName = (n) => (n === 0 ? tr('Specials') : tr('Season {0}', n));
   // The episode to carry on with: the one you are in, or else the one after the last you finished.
   const nowAt = (list) => {
     const s = f.last?.state;
@@ -776,7 +865,7 @@
     if (mine || (rolling && to === f.shift)) { dressTrack(); return; } // Your hand is moving it.
     if (rolling) { halt(); track.classList.remove('still'); }
     f.shift = Math.min(Math.max(0, to), farEnd());
-    track.style.translate = `${-f.shift * f.unit}px 0`;
+    track.style.translate = `${-f.shift * f.unit * side}px 0`;
     dressTrack();
   };
   // The arrows, and the pictures that are in view or about to be.
@@ -800,15 +889,15 @@
     if (!v) return;
     if (v.film) { paintFilm(v); return; }
     const mins = left(v);
-    const place = [typeof v.season === 'number' && seasonName(v.season), typeof v.episode === 'number' && `Episode ${v.episode}`].filter(Boolean).join(', ');
-    $('.sc-when', words).innerHTML = `<b>${esc(f.meta.name)}  ·  </b>${esc([place, dayOf(v.released), mins ? `${mins} min left` : f.meta.runtime].filter(Boolean).join('  ·  '))}`;
+    const place = [typeof v.season === 'number' && seasonName(v.season), typeof v.episode === 'number' && tr('Episode {0}', v.episode)].filter(Boolean).join(tr(', '));
+    $('.sc-when', words).innerHTML = `<b>${iso(esc(f.meta.name))}  ·  </b>${esc([place, dayOf(v.released), mins ? tr('{0} min left', mins) : lasting(f.meta.runtime)].filter(Boolean).join('  ·  '))}`;
     $('h1', words).textContent = v.title || v.id;
     const plot = $('.sc-plot', words);
-    plot.textContent = veiled(v) ? 'Hidden, because spoilers are turned off in Settings.' : v.overview || (v.upcoming ? 'This one is not out yet.' : '');
+    plot.textContent = veiled(v) ? tr('Hidden, because spoilers are turned off in Settings.') : v.overview || (v.upcoming ? tr('This one is not out yet.') : '');
     const b = $('.sc-go', words);
     b.disabled = !!v.upcoming;
-    $('span', b).textContent = v.upcoming ? (dayOf(v.released) ? `Comes out ${dayOf(v.released)}` : 'Not out yet') : v.progress > 0 ? 'Resume' : v.watched ? 'Watch again' : 'Play';
-    $('small', b).textContent = !v.upcoming && mins ? `${mins} min left` : '';
+    $('span', b).textContent = v.upcoming ? (dayOf(v.released) ? tr('Comes out {0}', dayOf(v.released)) : tr('Not out yet')) : tr(v.progress > 0 ? 'Resume' : v.watched ? 'Watch again' : 'Play');
+    $('small', b).textContent = !v.upcoming && mins ? tr('{0} min left', mins) : '';
     paintLibrary(!!f.meta.inLibrary);
   };
   const paintLibrary = (has) => {
@@ -816,7 +905,7 @@
     if (lib.getAttribute('aria-pressed') !== String(has)) {
       lib.innerHTML = icon(has ? 'check' : 'plus');
       lib.setAttribute('aria-pressed', String(has));
-      lib.title = has ? 'Remove from library' : 'Add to library';
+      lib.title = tr(has ? 'Remove from library' : 'Add to library');
       lib.setAttribute('aria-label', lib.title);
     }
   };
@@ -839,7 +928,7 @@
   };
   const move = (by) => { const k = f.shown.indexOf(f.i); const to = f.shown[Math.min(f.shown.length - 1, Math.max(0, k + by))]; if (to !== undefined && to !== f.i) pick(to); return to; };
 
-  const cardInside = (v) => `<span class="sc-still"><i class="${veiled(v) ? 'veiled' : ''}"></i>${v.progress > 0 ? `<u style="--p:${Math.min(1, v.progress / 100)}"></u>` : ''}${v.watched ? `<em class="seen" title="Watched">${icon('check')}</em>` : v.upcoming ? `<em>${esc((v.film ? v.released && when(String(v.released).slice(0, 10)) : dayOf(v.released).replace(/, \d+$/, '')) || 'Soon')}</em>` : isNew(v) ? '<em class="new">New</em>' : ''}${f.got.has(v.id) ? `<em class="got" title="Downloaded">${icon('saved')}</em>` : ''}<span class="sc-hit">${icon('play')}</span></span><b>${esc(label(v))}</b>`;
+  const cardInside = (v) => `<span class="sc-still"><i class="${veiled(v) ? 'veiled' : ''}"></i>${v.progress > 0 ? `<u style="--p:${Math.min(1, v.progress / 100)}"></u>` : ''}${v.watched ? `<em class="seen" title="${tr('Watched')}">${icon('check')}</em>` : v.upcoming ? `<em>${esc((v.film ? v.released && when(String(v.released).slice(0, 10)) : dayOf(v.released, false)) || tr('Soon'))}</em>` : isNew(v) ? `<em class="new">${tr('New')}</em>` : ''}${f.got.has(v.id) ? `<em class="got" title="${tr('Downloaded')}">${icon('saved')}</em>` : ''}<span class="sc-hit">${icon('play')}</span></span><b${AUTO}>${esc(label(v))}</b>`;
   const narrow = (text) => {
     const want = text.trim().toLowerCase();
     const n = want.match(/^\d+$/) ? +want : null;
@@ -855,14 +944,14 @@
     const name = $('.sc-name', words);
     if (name.dataset.for === meta.id) return;
     name.dataset.for = meta.id;
-    name.innerHTML = meta.logo ? `<img src="${esc(meta.logo)}" alt="${esc(meta.name)}">` : `<strong>${esc(meta.name)}</strong>`;
+    name.innerHTML = meta.logo ? `<img src="${esc(meta.logo)}" alt="${esc(meta.name)}">` : `<strong${AUTO}>${esc(meta.name)}</strong>`;
     const art = $('img', name);
     if (art) Promise.all([emptyLeft(meta.logo), art.decode().catch(() => 0)]).then(([part]) => {
       if (!art.isConnected || !part) return;
       const drawn = Math.min(1, (art.clientHeight * art.naturalWidth) / art.naturalHeight / art.clientWidth) || 0;
-      art.style.translate = `${-part * drawn * 100}% 0`;
+      art.style.translate = `${-part * drawn * 100 * side}% 0`;
     });
-    art?.addEventListener('error', () => { if (name.dataset.for === meta.id) name.innerHTML = `<strong>${esc(meta.name)}</strong>`; });
+    art?.addEventListener('error', () => { if (name.dataset.for === meta.id) name.innerHTML = `<strong${AUTO}>${esc(meta.name)}</strong>`; });
   };
 
   const mode = (m) => {
@@ -932,15 +1021,15 @@
       if (!c) { // The season you left had more episodes: these frames go.
         const g = document.createElement('div');
         g.className = 'sc-gone';
-        g.style.left = `calc(var(--fu) * ${72 + (n + start) * STEP})`;
-        g.innerHTML = `<span class="sc-still">${old.still}</span><b></b>`;
+        g.style[arabic ? 'right' : 'left'] = `calc(var(--fu) * ${72 + (n + start) * STEP})`;
+        g.innerHTML = `<span class="sc-still">${old.still}</span><b${AUTO}></b>`;
         $('b', g).textContent = old.name;
         frontEl.insertBefore(g, track);
-        g.animate([{ opacity: 0.74, transform: 'none' }, { opacity: 0, transform: `translateX(${way * -3}em) scale(.94)` }], { duration: 340, delay: wait * 0.6, easing: 'ease-in', fill: 'both' }).finished.catch(() => {}).then(() => g.remove());
+        g.animate([{ opacity: 0.74, transform: 'none' }, { opacity: 0, transform: `translateX(${way * side * -3}em) scale(.94)` }], { duration: 340, delay: wait * 0.6, easing: 'ease-in', fill: 'both' }).finished.catch(() => {}).then(() => g.remove());
         continue;
       }
       if (!old) { // And here it has more: these come in.
-        c.animate([{ opacity: 0, transform: `translateX(${way * 5}em) scale(.94)` }, { transform: 'none' }], { duration: 620, delay: wait + 60, easing: EASE, fill: 'backwards' });
+        c.animate([{ opacity: 0, transform: `translateX(${way * side * 5}em) scale(.94)` }, { transform: 'none' }], { duration: 620, delay: wait + 60, easing: EASE, fill: 'backwards' });
         continue;
       }
       const still = $('.sc-still', c);
@@ -953,6 +1042,7 @@
       const name = $('b', c);
       const wasName = document.createElement('b');
       wasName.className = 'sc-was';
+      if (arabic) wasName.dir = 'auto';
       wasName.textContent = old.name;
       c.append(wasName);
       name.style.visibility = 'hidden';
@@ -966,12 +1056,12 @@
         const o = { duration: 640, delay, easing: EASE, fill: 'both' };
         pic.style.transition = 'none';
         pic.before(was); // Now underneath the new one
-        const a = pic.animate([{ transform: `translateX(${way * 101}%)` }, { transform: 'none' }], o);
-        was.animate([{ transform: 'none', filter: 'brightness(1)' }, { transform: `translateX(${way * -42}%)`, filter: 'brightness(.35)' }], o);
+        const a = pic.animate([{ transform: `translateX(${way * side * 101}%)` }, { transform: 'none' }], o);
+        was.animate([{ transform: 'none', filter: 'brightness(1)' }, { transform: `translateX(${way * side * -42}%)`, filter: 'brightness(.35)' }], o);
         rest.forEach((x) => { x.style.visibility = ''; x.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 260, delay: delay + 300, fill: 'backwards' }); });
         name.style.visibility = '';
-        wasName.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: `translateX(${way * -1.1}em)` }], { duration: 220, delay, easing: 'ease-in', fill: 'both' });
-        name.animate([{ opacity: 0, transform: `translateX(${way * 1.6}em)` }, { opacity: 1, transform: 'none' }], { duration: 480, delay: delay + 190, easing: EASE, fill: 'backwards' });
+        wasName.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: `translateX(${way * side * -1.1}em)` }], { duration: 220, delay, easing: 'ease-in', fill: 'both' });
+        name.animate([{ opacity: 0, transform: `translateX(${way * side * 1.6}em)` }, { opacity: 1, transform: 'none' }], { duration: 480, delay: delay + 190, easing: EASE, fill: 'backwards' });
         a.finished.catch(() => {}).then(() => { was.remove(); wasName.remove(); pic.style.transition = ''; c.classList.remove('rolling'); a.cancel(); });
       });
     }
@@ -985,8 +1075,8 @@
       now.classList.add('on'); then.classList.remove('on');
     }
     words.after(ghost);
-    ghost.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: `translateX(${way * -1.6}em)` }], { duration: 200, easing: 'ease-in', fill: 'both' }).finished.catch(() => {}).then(() => ghost.remove());
-    $$('.sc-when, h1, .sc-plot', words).forEach((x, n) => x.animate([{ opacity: 0, transform: `translateX(${way * 2.2}em)` }, { opacity: 1, transform: 'none' }], { duration: 620, delay: 170 + n * 55, easing: EASE, fill: 'backwards' }));
+    ghost.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: `translateX(${way * side * -1.6}em)` }], { duration: 200, easing: 'ease-in', fill: 'both' }).finished.catch(() => {}).then(() => ghost.remove());
+    $$('.sc-when, h1, .sc-plot', words).forEach((x, n) => x.animate([{ opacity: 0, transform: `translateX(${way * side * 2.2}em)` }, { opacity: 1, transform: 'none' }], { duration: 620, delay: 170 + n * 55, easing: EASE, fill: 'backwards' }));
   };
   const drawFront = (st) => {
     const at = here();
@@ -1087,12 +1177,12 @@
     fetch(`https://v3-cinemeta.strem.io/meta/movie/${id}.json`).then((r) => r.json()).then((r) => { if (r?.meta?.id) { told.set(id, r.meta); askFront(); } }).catch(() => setTimeout(() => told.delete(id), 8000));
   };
   const dressFront = (film, many) => {
-    frontEl.setAttribute('aria-label', film ? 'Film' : 'Episodes');
-    findBox.placeholder = film ? 'Find a film' : 'Find an episode';
+    frontEl.setAttribute('aria-label', tr(film ? 'Film' : 'Episodes'));
+    findBox.placeholder = tr(film ? 'Find a film' : 'Find an episode');
     findBox.setAttribute('aria-label', findBox.placeholder);
-    lostEl.textContent = film ? 'No film by that name in this series.' : 'No episode by that name in this season.';
+    lostEl.textContent = tr(film ? 'No film by that name in this series.' : 'No episode by that name in this season.');
     const b = $('[data-do="about"]', words);
-    b.title = film ? 'About the film' : 'About the show';
+    b.title = tr(film ? 'About the film' : 'About the show');
     b.setAttribute('aria-label', b.title);
     if (!film) { $('[data-do="trailer"]', words).hidden = true; $('.sc-cast', words).textContent = ''; words.classList.remove('art'); }
   };
@@ -1144,7 +1234,7 @@
     Object.assign(f, { id: at.id, season: null, list, sig });
     dressFront(true);
     const tabs = $('.sc-seasons', frontEl);
-    const head = all ? `<a class="sc-of" href="#/?collection=${set.id}" title="See the whole series">${icon('stack')}<span>${esc(set.name)}</span><small>${many(all.length)}</small></a>` : '';
+    const head = all ? `<a class="sc-of" href="#/?collection=${set.id}" title="${tr('See the whole series')}">${icon('stack')}<span${AUTO}>${esc(set.name)}</span><small>${many(all.length)}</small></a>` : '';
     if (tabs.dataset.html !== head) { tabs.dataset.html = head; tabs.innerHTML = head; tabs.scrollLeft = 0; }
     if (all) known.set(set.id, set);
     if (same) {
@@ -1192,14 +1282,14 @@
     nameFilm(v);
     const mins = v.progress > 0 ? left(v) : 0;
     $('h1', words).textContent = v.title;
-    $('.sc-when', words).innerHTML = [v.year, v.runtime, v.score && `★ ${v.score}`, v.genres.join(', '), v.watched && !mins && 'Watched'].filter(Boolean).map(esc).join('  ·  ').replace('★', '<span class="sc-star">★</span>');
-    $('.sc-plot', words).textContent = v.overview || (v.upcoming && v.known ? 'This one is not out yet.' : '');
-    const who = [v.cast.join(', '), v.by.length && `Directed by ${v.by.join(' and ')}`].filter(Boolean);
+    $('.sc-when', words).innerHTML = [years(v.year), lasting(v.runtime), v.score && `★ ${v.score}`, kinds(v.genres).join(tr(', ')), v.watched && !mins && tr('Watched')].filter(Boolean).map((x) => iso(esc(x))).join('  ·  ').replace('★', '<span class="sc-star">★</span>');
+    $('.sc-plot', words).textContent = v.overview || (v.upcoming && v.known ? tr('This one is not out yet.') : '');
+    const who = [v.cast.map(iso).join(tr(', ')), v.by.length && tr('Directed by {0}', v.by.map(iso).join(tr(' and ')))].filter(Boolean);
     $('.sc-cast', words).textContent = who.join('  ·  ').length > 82 ? who[0] : who.join('  ·  ');
     const b = $('.sc-go', words);
     b.disabled = !!v.upcoming;
-    $('span', b).textContent = v.upcoming ? (dayOf(v.released) ? `Comes out ${dayOf(v.released)}` : 'Not out yet') : v.progress > 0 ? 'Resume' : v.watched ? 'Watch again' : 'Play';
-    $('small', b).textContent = !v.upcoming && mins ? `${mins} min left` : '';
+    $('span', b).textContent = v.upcoming ? (dayOf(v.released) ? tr('Comes out {0}', dayOf(v.released)) : tr('Not out yet')) : tr(v.progress > 0 ? 'Resume' : v.watched ? 'Watch again' : 'Play');
+    $('small', b).textContent = !v.upcoming && mins ? tr('{0} min left', mins) : '';
     $('[data-do="trailer"]', words).hidden = !v.trailer;
     paintLibrary(v.inLibrary);
   };
@@ -1220,7 +1310,7 @@
   const filmWatched = async (v) => { if (await adopt(v)) near($$(part('secondary'), page()).pop(), (p) => typeof p.onToggleWatched === 'function', 6)?.onToggleWatched(); setTimeout(askFront, 120); setTimeout(askFront, 700); };
   const playFilm = async (v) => {
     const mine = ++turn;
-    soon(`Starting ${v.title}. You can also pick a source yourself.`);
+    soon(tr('Starting {0}. You can also pick a source yourself.', v.title));
     const st = await adopt(v);
     const now = f.list.find((x) => x.id === v.id);
     const from = location.hash;
@@ -1275,7 +1365,7 @@
     const from = location.hash;
     if (here().video !== v.id) return;
     const alive = () => mine === turn && location.hash === from;
-    soon(`Starting ${typeof v.episode === 'number' ? `episode ${v.episode}` : 'it'}. You can also pick a source yourself.`);
+    soon(typeof v.episode === 'number' ? tr('Starting {0}. You can also pick a source yourself.', tr('episode {0}', v.episode)) : tr('Starting it. You can also pick a source yourself.'));
     const target = await findSource(v.deepLinks.metaDetailsStreams, alive, false).catch(() => null);
     if (mine === turn) soon('');
     if (target && alive()) swap(target);
@@ -1293,7 +1383,7 @@
   const backEl = document.createElement('button');
   backEl.type = 'button';
   backEl.id = 'sc-episodes';
-  backEl.innerHTML = `${icon('back')}<span>Episodes</span>`;
+  backEl.innerHTML = `${icon('back')}<span>${tr('Episodes')}</span>`;
   backEl.addEventListener('click', () => mode('row'));
   const bellEl = document.createElement('button');
   bellEl.type = 'button';
@@ -1303,14 +1393,14 @@
     const host = root.dataset.front === 'about' && $$(part('secondary'), page()).filter((h) => h.closest(part('hero'))).pop();
     if (!host) { backEl.remove(); bellEl.remove(); return; }
     if (backEl.parentNode !== host) host.prepend(backEl);
-    const say = f.list[0]?.film ? 'Back' : 'Episodes';
+    const say = tr(f.list[0]?.film ? 'Back' : 'Episodes');
     if ($('span', backEl).textContent !== say) $('span', backEl).textContent = say;
     const can = f.meta?.inLibrary && f.last && !f.list[0]?.film;
     if (!can) { bellEl.remove(); return; }
     const on = !f.last.state.noNotif;
     if (bellEl.getAttribute('aria-pressed') !== String(on)) {
       bellEl.setAttribute('aria-pressed', String(on));
-      bellEl.title = on ? 'New episodes: you get a notification' : 'New episodes: no notifications';
+      bellEl.title = tr(on ? 'New episodes: you get a notification' : 'New episodes: no notifications');
       bellEl.setAttribute('aria-label', bellEl.title);
       bellEl.innerHTML = icon(on ? 'bell' : 'belloff');
     }
@@ -1362,7 +1452,7 @@
   frontEl.addEventListener('focusin', (e) => { const c = e.target.closest('.sc-ep'); if (c?.matches(':focus-visible') && +c.dataset.k !== f.i) pick(+c.dataset.k); });
   let rolled = 0;
   frontEl.addEventListener('wheel', (e) => {
-    const by = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+    const by = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX * side : e.deltaY;
     const tabs = e.target.closest('.sc-seasons, .sc-jumps');
     if (tabs && tabs.scrollWidth > tabs.clientWidth + 2) { tabs.scrollLeft += by; return; }
     if (e.ctrlKey || Math.abs(by) < 8 || Date.now() - rolled < 110) return;
@@ -1382,7 +1472,7 @@
     const on = document.activeElement;
     if (on?.matches('input, textarea, [contenteditable]')) return;
     if (e.key === 'Escape' && m === 'about') { mode('row'); showView(f.list[f.i]); } else if (m !== 'row') return;
-    else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { const to = move(e.key === 'ArrowRight' ? 1 : -1); if (to !== undefined && on?.closest('.sc-track')) track.children[to].focus({ preventScroll: true }); } else if (e.key === 'Enter' && (!on || on === document.body)) playNow(f.list[f.i]);
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { const to = move(e.key === 'ArrowRight' ? side : -side); if (to !== undefined && on?.closest('.sc-track')) track.children[to].focus({ preventScroll: true }); } else if (e.key === 'Enter' && (!on || on === document.body)) playNow(f.list[f.i]);
     else return;
     e.preventDefault();
     e.stopPropagation();
@@ -1441,11 +1531,11 @@
     const key = [zone, next && next.id].join();
     if (skipEl.dataset.key === key) return;
     skipEl.dataset.key = key;
-    const where = next && [next.season && `S${next.season}`, next.episode && `E${next.episode}`].filter(Boolean).join(' ');
-    skipEl.innerHTML = (zone ? `<button type="button" class="sc-pill" data-do="skip">${icon('skip')}<span>${LABEL[zone]}</span></button>` : '')
-      + (next ? `<section class="sc-next" aria-label="Next episode">${next.thumbnail ? `<img src="${esc(next.thumbnail)}" alt="">` : ''}
-        <div><small>Next episode${where ? ` · ${esc(where)}` : ''}</small><strong>${esc(next.title || show || '')}</strong>
-        <p><button type="button" data-do="dismiss">Dismiss</button><button type="button" class="sc-now" data-do="next">${icon('play')}<span>Watch now</span></button></p></div></section>` : '');
+    const where = next && [next.season && tr('S{0}', next.season), next.episode && tr('E{0}', next.episode)].filter(Boolean).join(' ');
+    skipEl.innerHTML = (zone ? `<button type="button" class="sc-pill" data-do="skip">${icon('skip')}<span>${tr(LABEL[zone])}</span></button>` : '')
+      + (next ? `<section class="sc-next" aria-label="${tr('Next episode')}">${next.thumbnail ? `<img src="${esc(next.thumbnail)}" alt="">` : ''}
+        <div><small>${tr('Next episode')}${where ? ` · ${esc(where)}` : ''}</small><strong${AUTO}>${esc(next.title || show || '')}</strong>
+        <p><button type="button" data-do="dismiss">${tr('Dismiss')}</button><button type="button" class="sc-now" data-do="next">${icon('play')}<span>${tr('Watch now')}</span></button></p></div></section>` : '');
     $('img', skipEl)?.addEventListener('error', (e) => e.target.remove());
   };
   const tick = () => {
@@ -1480,7 +1570,7 @@
     if (play.busy) return;
     const mine = play;
     mine.busy = true;
-    $$("[data-do=\"next\"] span, [data-do=\"skip\"] span", skipEl).forEach((x) => { x.textContent = "Opening…"; });
+    $$("[data-do=\"next\"] span, [data-do=\"skip\"] span", skipEl).forEach((x) => { x.textContent = tr('Opening…'); });
     const target = await findSource(links.metaDetailsStreams, () => play === mine).catch(() => null);
     if (play !== mine) return;
     c.onNextVideoRequested();
@@ -1546,7 +1636,7 @@
     window.core.dispatch({ action: 'Player', args: { action: 'StreamStateChanged', args: { state: { ...now, subtitleDelay: ms } } } }, 'player');
   };
   const planned = (plan, t) => { let x = plan[0]; for (const p of plan) if (t >= p.from) x = p; return x.add + x.grow * t; };
-  const moved = (ms) => `${(Math.abs(ms) / 1000).toFixed(1)} s ${ms > 0 ? 'later' : 'earlier'}`;
+  const moved = (ms) => tr(ms > 0 ? '{0} s later' : '{0} s earlier', (Math.abs(ms) / 1000).toFixed(1));
   const subText = async (track) => {
     if (typeof track.content === 'string') return track.content;
     if (track.buffer instanceof ArrayBuffer) return new TextDecoder().decode(track.buffer);
@@ -1584,10 +1674,10 @@
     j.plan = found.plan;
     j.mine = 0;
     j.state = 'synced';
-    j.says = varies ? 'Follows the film as it goes' : moved(at);
+    j.says = varies ? tr('Follows the film as it goes') : moved(at);
     const same = !varies && Math.abs(at - j.set) < 60; // Still right from last time: no need to say it again
     follow(j, v);
-    if (!same) note(host, 'Subtitles synced', varies ? j.says : `Now ${j.says}`);
+    if (!same) note(host, tr('Subtitles synced'), varies ? j.says : tr('Now {0}', j.says));
   };
   const follow = (j, v) => {
     if (!j.plan || Date.now() < (j.wait || 0)) return;
@@ -1630,7 +1720,8 @@
       row.type = 'button';
       row.className = 'sc-autosync';
       row.setAttribute('role', 'switch');
-      row.innerHTML = '<span><strong>Auto-sync</strong><small></small></span><i></i>';
+      row.innerHTML = '<span><strong></strong><small></small></span><i></i>';
+      $('strong', row).textContent = tr('Auto-sync');
       row.addEventListener('click', (e) => {
         e.stopPropagation();
         const on = !syncOn();
@@ -1643,7 +1734,7 @@
       list.append(row);
     }
     const on = syncOn();
-    const says = !on ? 'Off' : v.state.selectedSubtitlesTrackId ? 'Not needed: part of the video' : !v.state.selectedExtraSubtitlesTrackId ? 'On' : job?.state === 'synced' ? (job.plan?.length > 1 || job.plan?.[0].grow ? job.says : `Synced: ${job.says}`) : SAYS[job?.state] || 'On';
+    const says = !on ? tr('Off') : v.state.selectedSubtitlesTrackId ? tr('Not needed: part of the video') : !v.state.selectedExtraSubtitlesTrackId ? tr('On') : job?.state === 'synced' ? (job.plan?.length > 1 || job.plan?.[0].grow ? job.says : tr('Synced: {0}', job.says)) : tr(SAYS[job?.state] || 'On');
     if (row.getAttribute('aria-checked') !== String(on)) row.setAttribute('aria-checked', String(on));
     const small = $('small', row);
     if (small.textContent !== says) small.textContent = says;
@@ -1665,12 +1756,12 @@
   const filmArt = (id) => `https://images.metahub.space/background/large/${id}/img`;
   const filmPage = (id) => `#/detail/movie/${id}/${id}`;
   const sized = (u, w) => String(u || '').replace(/(image\.tmdb\.org\/t\/p\/)\w+/, `$1${w}`);
-  const many = (n) => `${n} film${n === 1 ? '' : 's'}`;
+  const many = (n) => (arabic ? tr('{0} films', n) : `${n} film${n === 1 ? '' : 's'}`);
   // A series card is a small deck: two of its films wait behind the cover and fan out on hover.
   const setCard = (x) => {
     const back = [x.films[1], x.films[2] || x.films[0]].filter((id, i, all) => id && all.indexOf(id) === i);
     return `<a class="sc-set" href="#/?collection=${x.id}" aria-label="${esc(x.name)}${x.count ? `, ${many(x.count)}` : ''}"><span class="sc-deck">${back.map((id) => `<img class="sc-under" src="${filmPoster(id)}" alt="" loading="lazy">`).join('')}
-      <span class="sc-cover"><b>${esc(x.name)}</b><img src="${esc(sized(x.poster, 'w342'))}" alt="" loading="lazy"></span></span><strong>${esc(x.name)}</strong>${x.count ? `<em>${many(x.count)}</em>` : ''}</a>`;
+      <span class="sc-cover"><b${AUTO}>${esc(x.name)}</b><img src="${esc(sized(x.poster, 'w342'))}" alt="" loading="lazy"></span></span><strong${AUTO}>${esc(x.name)}</strong>${x.count ? `<em>${many(x.count)}</em>` : ''}</a>`;
   };
   let sets = null;
   let setsAsked = 0;
@@ -1683,7 +1774,7 @@
   // The row on Home, right after Continue Watching. Its heading is a copy of Stremio's own.
   const setRow = document.createElement('section');
   setRow.id = 'sc-sets';
-  setRow.setAttribute('aria-label', 'Collections');
+  setRow.setAttribute('aria-label', tr('Collections'));
   const setArrows = () => {
     const strip = $('.sc-strip', setRow);
     const [prev, next] = $$(part('scroll-button'), setRow);
@@ -1699,11 +1790,11 @@
       if (!row || !sets.length) return;
       const head = one('header-container', row).cloneNode(true);
       const name = $$(part('title'), head).pop();
-      name.textContent = 'Collections';
-      name.title = 'Collections';
+      name.textContent = tr('Collections');
+      name.title = name.textContent;
       const all = one('see-all-container', head);
       all.href = '#/?collections';
-      const strip = document.createElement('div');
+      const strip = level(document.createElement('div'));
       strip.className = 'sc-strip';
       strip.innerHTML = sets.slice(0, 30).map(setCard).join('');
       strip.addEventListener('scroll', setArrows, { passive: true });
@@ -1720,7 +1811,7 @@
   // The two pages.
   const colEl = document.createElement('main');
   colEl.id = 'sc-col';
-  colEl.innerHTML = `<section class="sc-all" aria-label="Collections"><header><h1>Collections</h1><label>${icon('search')}<input type="search" placeholder="Find a film series" aria-label="Find a film series" spellcheck="false"></label></header><div class="sc-grid"></div><p class="sc-more" role="status" hidden>Looking for more…</p><p class="sc-none" hidden></p><footer>Series information from TMDB</footer></section>
+  colEl.innerHTML = `<section class="sc-all" aria-label="${tr('Collections')}"><header><h1>${tr('Collections')}</h1><label>${icon('search')}<input type="search" placeholder="${tr('Find a film series')}" aria-label="${tr('Find a film series')}" spellcheck="false"></label></header><div class="sc-grid"></div><p class="sc-more" role="status" hidden>${tr('Looking for more…')}</p><p class="sc-none" hidden></p><footer>${tr('Series information from TMDB')}</footer></section>
     <section class="sc-one"></section>`;
   const [allEl, oneEl] = colEl.children;
   const field = $('input', allEl);
@@ -1734,7 +1825,7 @@
     $('.sc-grid', allEl).innerHTML = list.map(setCard).join('');
     const none = $('.sc-none', allEl);
     none.hidden = !!list.length || !more.hidden;
-    none.textContent = words ? `No film series found for “${words}”.` : 'The list could not be loaded. Check your connection and try again.';
+    none.textContent = words ? tr('No film series found for “{0}”.', words) : tr('The list could not be loaded. Check your connection and try again.');
   };
   let typing = 0;
   field.addEventListener('input', () => {
@@ -1773,7 +1864,7 @@
     const part1 = s && s.duration > 0 ? s.timeOffset / s.duration : 0;
     return { done: !!s && (s.timesWatched > 0 || s.flaggedWatched > 0 || part1 > 0.92), part: part1 > 0.01 && part1 <= 0.92 ? part1 : 0, when: s?.lastWatched || '' };
   };
-  const when = (d) => { const t = new Date(`${d}T12:00:00`); return d && !Number.isNaN(+t) ? t.toLocaleDateString('en', { month: 'short', year: 'numeric' }) : 'soon'; };
+  const when = (d) => { const t = new Date(`${d}T12:00:00`); return d && !Number.isNaN(+t) ? t.toLocaleDateString(DATES, { month: 'short', year: 'numeric' }) : ''; };
   // "Harry Potter and the Chamber of Secrets" is just "Chamber of Secrets" among its own kind.
   const shortNames = (names) => {
     const same = [...names[0]].findIndex((c, i) => names.some((n) => n[i] !== c));
@@ -1813,9 +1904,9 @@
   const drawOne = async (id) => {
     let x = known.get(id);
     if (!x) {
-      oneEl.innerHTML = `<div class="sc-stage"><div class="sc-art"></div></div><button type="button" class="sc-back" aria-label="Back">${icon('back')}</button><div class="sc-wait" role="status">Loading…</div>`;
+      oneEl.innerHTML = `<div class="sc-stage"><div class="sc-art"></div></div><button type="button" class="sc-back" aria-label="${tr('Back')}">${icon('back')}</button><div class="sc-wait" role="status">${tr('Loading…')}</div>`;
       try { x = await askSets({ id }); known.set(id, x); } catch (e) {
-        if (drawn === String(id)) $('.sc-wait', oneEl).innerHTML = '<p>This collection could not be loaded.</p><button type="button" class="sc-play" data-again>Try again</button>';
+        if (drawn === String(id)) $('.sc-wait', oneEl).innerHTML = `<p>${tr('This collection could not be loaded.')}</p><button type="button" class="sc-play" data-again>${tr('Try again')}</button>`;
         return;
       }
       if (drawn !== String(id)) return;
@@ -1827,21 +1918,21 @@
     const ready = list.filter((v) => v.out);
     const open = ready.filter((v) => v.part && !v.done).sort((a, b) => String(b.when).localeCompare(String(a.when)))[0];
     const next = open || ready.find((v) => !v.done) || ready[0];
-    const say = !next ? '' : open ? 'Resume' : ready.every((v) => v.done) ? 'Start again with' : next.n === 1 || !ready.some((v) => v.done) ? 'Start with' : 'Continue with';
-    const years = [...new Set([list[0], ready[ready.length - 1] || list[0]].map((v) => v.date.slice(0, 4)).filter(Boolean))].join(' – ');
+    const say = !next ? '' : open ? 'Resume {0}' : ready.every((v) => v.done) ? 'Start again with {0}' : next.n === 1 || !ready.some((v) => v.done) ? 'Start with {0}' : 'Continue with {0}';
+    const from = [...new Set([list[0], ready[ready.length - 1] || list[0]].map((v) => v.date.slice(0, 4)).filter(Boolean))].join(' – ');
     const scores = ready.map((v) => +v.score).filter(Boolean);
     const score = scores.length ? (scores.reduce((a, b) => a + b, 0) / scores.length).toFixed(1) : '';
     oneEl.style.setProperty("--n", list.length);
     oneEl.innerHTML = `<div class="sc-stage"><div class="sc-art"></div></div>
-      <button type="button" class="sc-back" aria-label="Back">${icon('back')}</button>
-      <div class="sc-about"><h1>${x.logo ? `<img src="${esc(x.logo)}" alt="${esc(x.name)}">` : esc(x.name)}</h1>
-        <p class="sc-facts"><span>${many(ready.length)}</span>${list.length > ready.length ? `<span>${list.length - ready.length} coming</span>` : ''}${years ? `<span>${years}</span>` : ''}${score ? `<span class="sc-star" aria-label="Average IMDb rating ${score}">★ ${score}</span>` : ''}</p>
-        ${x.about ? `<p class="sc-text">${esc(x.about)}</p>` : ''}
-        ${next ? `<a class="sc-play" href="${filmPage(next.id)}"${open ? ` data-carry="${next.id}"` : ''}>${icon('play')}<span>${say} ${esc(next.name)}</span></a>` : ''}</div>
+      <button type="button" class="sc-back" aria-label="${tr('Back')}">${icon('back')}</button>
+      <div class="sc-about"><h1${AUTO}>${x.logo ? `<img src="${esc(x.logo)}" alt="${esc(x.name)}">` : esc(x.name)}</h1>
+        <p class="sc-facts"><span>${many(ready.length)}</span>${list.length > ready.length ? `<span>${tr('{0} coming', list.length - ready.length)}</span>` : ''}${from ? `<span>${years(from)}</span>` : ''}${score ? `<span class="sc-star" aria-label="${tr('Average IMDb rating {0}', score)}">★ ${score}</span>` : ''}</p>
+        ${x.about ? `<p class="sc-text"${AUTO}>${esc(x.about)}</p>` : ''}
+        ${next ? `<a class="sc-play" href="${filmPage(next.id)}"${open ? ` data-carry="${next.id}"` : ''}>${icon('play')}<span>${tr(say, esc(next.name))}</span></a>` : ''}</div>
       <ol class="sc-path">${list.map((v) => `<li class="${v.done ? 'done' : ''}${v === next ? ' next' : ''}${v.out ? '' : ' later'}"><a href="${filmPage(v.id)}" data-film="${v.id}">
-        <span class="sc-poster"><b>${esc(v.name)}</b><img src="${filmPoster(v.id)}" alt="">${v.part ? `<i style="--p:${(v.part * 100).toFixed(1)}%"></i>` : ''}</span>
-        <span class="sc-step">${v.done ? icon('check') : v.n}</span><strong title="${esc(v.name)}">${esc(v.short)}</strong>
-        <small>${v.out ? `${v.date.slice(0, 4)}${v.score ? ` <span class="sc-star">★ ${esc(v.score)}</span>` : ''}` : `Coming ${esc(when(v.date))}`}</small></a></li>`).join('')}</ol>`;
+        <span class="sc-poster"><b${AUTO}>${esc(v.name)}</b><img src="${filmPoster(v.id)}" alt="">${v.part ? `<i style="--p:${(v.part * 100).toFixed(1)}%"></i>` : ''}</span>
+        <span class="sc-step">${v.done ? icon('check') : v.n}</span><strong title="${esc(v.name)}"${AUTO}>${esc(v.short)}</strong>
+        <small>${v.out ? `${v.date.slice(0, 4)}${v.score ? ` <span class="sc-star">★ ${esc(v.score)}</span>` : ''}` : esc(when(v.date) ? tr('Coming {0}', when(v.date)) : tr('Coming soon'))}</small></a></li>`).join('')}</ol>`;
     const logo = $('h1 img', oneEl);
     logo?.addEventListener('error', () => logo.replaceWith(x.name));
     if (logo) titleLook(x.logo).then((look) => { if (look) logo.classList.add(look); });
@@ -1859,7 +1950,7 @@
     const showFilm = (id) => light(filmArt(id), small(filmArt(id)), small(filmArt(id)));
     showSeries();
     // Pointing at a film brings its own picture up behind it.
-    const path = $('.sc-path', oneEl);
+    const path = level($('.sc-path', oneEl));
     let waiting = 0;
     const point = (e) => { const a = e.target.closest('[data-film]'); clearTimeout(waiting); if (a) waiting = setTimeout(() => showFilm(a.dataset.film), 180); };
     path.addEventListener('pointerover', point);
@@ -1867,7 +1958,7 @@
     path.addEventListener('pointerleave', () => { clearTimeout(waiting); waiting = setTimeout(showSeries, 500); });
     // Long series scroll sideways: start at the film that's up next.
     const li = $('.next', path);
-    if (li && path.scrollWidth > path.clientWidth + 4) path.scrollLeft = li.offsetLeft - path.clientWidth / 2 + li.offsetWidth / 2;
+    if (li && path.scrollWidth > path.clientWidth + 4) path.scrollLeft = (li.offsetLeft - path.clientWidth / 2 + li.offsetWidth / 2) * side;
     path.addEventListener('wheel', (e) => { if (path.scrollWidth > path.clientWidth + 4 && Math.abs(e.deltaY) > Math.abs(e.deltaX)) { e.preventDefault(); path.scrollLeft += e.deltaY; } }, { passive: false });
   };
   colEl.addEventListener('error', (e) => { if (e.target.matches?.('.sc-under, .sc-cover img, .sc-poster img')) e.target.remove(); }, true);
@@ -1880,7 +1971,7 @@
     e.preventDefault();
     if (a.classList.contains('busy')) return;
     a.classList.add('busy');
-    $('span', a).textContent = 'Opening…';
+    $('span', a).textContent = tr('Opening…');
     const from = location.hash;
     const page = filmPage(a.dataset.carry);
     const target = await findSource(page, () => location.hash === from).catch(() => null);
@@ -1913,8 +2004,8 @@
     if (partEl.dataset.for !== film) {
       partEl.dataset.for = film;
       partEl.href = `#/?collection=${x.id}`;
-      partEl.title = `${x.name}: see all ${many(x.films.length)} in order`;
-      partEl.innerHTML = `${icon('stack')}<span>${esc(x.name)}</span><small>${n} of ${x.films.length}</small>`;
+      partEl.title = tr('{0}: see all {1} in order', x.name, many(x.films.length));
+      partEl.innerHTML = `${icon('stack')}<span${AUTO}>${esc(x.name)}</span><small>${tr('{0} of {1}', n, x.films.length)}</small>`;
       known.set(x.id, x);
     }
     if (partEl.parentNode !== host) host.append(partEl);
@@ -1957,13 +2048,14 @@
     put: (x) => {
       const [inside, over] = split(x, el.scrollWidth - el.clientWidth);
       el.scrollLeft = inside;
-      el.style.translate = over ? `${-soft(over, el.clientWidth)}px 0` : '';
+      el.style.translate = over ? `${-soft(over, el.clientWidth) * side}px 0` : '';
     },
     rest: (x) => {
       const end = el.scrollWidth - el.clientWidth;
       if (x <= 0 || x >= end || el.matches('.sc-seasons, .sc-jumps')) return split(x, end)[0];
       const items = [...el.children].filter((c) => c.offsetWidth);
-      const stops = items.map((c) => c.offsetLeft - items[0].offsetLeft).filter((v) => v < end).concat(end);
+      const edge = (c) => (arabic ? -c.offsetLeft - c.offsetWidth : c.offsetLeft);
+      const stops = items.map((c) => edge(c) - edge(items[0])).filter((v) => v < end).concat(end);
       return stops.reduce((a, b) => (Math.abs(b - x) < Math.abs(a - x) ? b : a));
     },
     stop: () => { el.style.translate = el.style.scrollSnapType = el.style.scrollBehavior = ''; },
@@ -1975,7 +2067,7 @@
     start: () => track.classList.add('still'),
     put: (x) => {
       const [inside, over] = split(x, farEnd() * f.unit);
-      track.style.translate = `${-inside - soft(over, frontEl.clientWidth)}px 0`;
+      track.style.translate = `${(-inside - soft(over, frontEl.clientWidth)) * side}px 0`;
       if (held?.on) f.shift = inside / f.unit;
       dressTrack(inside / f.unit);
     },
@@ -2015,12 +2107,12 @@
       }
       const go = Math.max(-wide, Math.min(wide, x));
       const far = Math.abs(go) / wide;
-      artEl.style.translate = `${-go * 0.35}px 0`;
-      info.style.translate = `${-go}px 0`;
+      artEl.style.translate = `${-go * 0.35 * side}px 0`;
+      info.style.translate = `${-go * side}px 0`;
       info.style.opacity = Math.max(0, 1 - far * 1.7);
       if (!page1.way) return;
-      page1.art.style.translate = `${page1.way * wide - go}px 0`;
-      page1.info.style.translate = `${(page1.way * wide - go) * 0.55}px 0`;
+      page1.art.style.translate = `${(page1.way * wide - go) * side}px 0`;
+      page1.info.style.translate = `${(page1.way * wide - go) * 0.55 * side}px 0`;
       page1.info.style.opacity = Math.max(0, far * 1.7 - 0.7);
     },
     // Far enough, or a quick flick: turn the page. Otherwise it falls back.
@@ -2119,7 +2211,7 @@
       begin(e);
     }
     e.stopPropagation();
-    const x = held.base - (e.clientX - held.x0);
+    const x = held.base - (e.clientX - held.x0) * side;
     const now = performance.now();
     held.marks.push([now, x]);
     while (held.marks.length > 2 && now - held.marks[0][0] > 90) held.marks.shift();
@@ -2193,9 +2285,57 @@
         twins(list);
         const from = $$(`${part('multiselect-menu')} > [aria-expanded="true"]`).pop();
         if (from && list.getBoundingClientRect().bottom <= from.getBoundingClientRect().top + 1) list.dataset.up = ''; // No room below: it opens upwards.
+        const float = arabic && from && list.closest(part('menu-popup'));
+        if (float && float.style.left) float.style.left = `${Math.max(8, Math.round(from.getBoundingClientRect().right - float.offsetWidth))}px`; // Stremio lines it up on the left.
       }
     }
   }).observe(root, { childList: true, subtree: true });
+
+  /* ---------- Arabic, on Stremio's own pages ---------- */
+  // Names and texts that come from outside: each is set in its own direction.
+  const FOREIGN = ['title-label', 'name-label', 'name-container', 'description-container', 'description-label', 'release-info-label', 'logo-placeholder', 'title-container', 'addon-name', 'description', 'text-container', 'email-label', 'name', 'url'];
+  // Stremio cuts everything off right at the letters, and Arabic ones reach lower and higher than Latin ones.
+  const fitted = new WeakSet();
+  const giveRoom = () => {
+    const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    while (walk.nextNode()) {
+      const x = walk.currentNode.parentElement;
+      if (fitted.has(x) || !/[\u0600-\u06ff]/.test(walk.currentNode.nodeValue)) continue;
+      const line = document.createRange();
+      line.selectNodeContents(walk.currentNode);
+      const r = line.getClientRects()[0];
+      if (!r) continue; // Not on the page yet.
+      fitted.add(x);
+      const em = parseFloat(getComputedStyle(x).fontSize);
+      for (let p = x, n = 0; n < 5 && p && p !== document.body && p.clientHeight < em * 9; p = p.parentElement, n += 1) {
+        const s = getComputedStyle(p);
+        if (s.overflowY !== 'hidden' || s.display === 'inline' || s.webkitLineClamp !== 'none' || !p.clientHeight) continue;
+        const b = p.getBoundingClientRect();
+        const cut = b.bottom - r.bottom < em * .25 || r.top - b.top < em * .12;
+        if (cut && (p.clientHeight < em * 1.8 || (!$('img, video', p) && p.scrollHeight < p.clientHeight + em * .5))) p.dataset.tall = '';
+      }
+    }
+  };
+  const reword = (what, to) => $$(what).forEach((x) => {
+    const n = x.childNodes.length === 1 && x.firstChild.nodeType === 3 && x.firstChild;
+    const now = n && to(n.nodeValue);
+    if (now && now !== n.nodeValue) n.nodeValue = now;
+  });
+  const inArabic = () => {
+    reword(part('fact'), (x) => (/^\d+\s*(h|min)/.test(x) ? lasting(x) : /^\d{4}/.test(x) ? years(x) : x));
+    reword(part('types-container'), (x) => (/^[a-z]/.test(x) ? x.split(/, | & /).map((k) => AR.types[k] || k).join(tr(', ')) : x));
+    reword(`:is(${part('streams')}) :is(${part('title')})`, (x) => x.replace(/^S(\d+) E(\d+)/, (_, s, e) => tr('Season {0}, Episode {1}', s, e)));
+    if (route() === 'settings') reword(part('text'), (x) => x.replace(/\((.+)\)$/, (all, k) => (AR.looks[k] ? `(${AR.looks[k]})` : all)));
+    $$(part('meta-items-container')).forEach(level);
+    $$(FOREIGN.map(part).join(',')).forEach((x) => { if (!x.hasAttribute('dir') && !x.firstElementChild) x.dir = 'auto'; });
+  };
+  // Another language was chosen: Showcase starts again in it.
+  const heed = () => {
+    if (!AR || isArabic() === arabic || Date.now() - (+sessionStorage.getItem('showcase:turned') || 0) < 8000) return;
+    sessionStorage.setItem('showcase:turned', Date.now());
+    location.reload();
+  };
+  setInterval(() => { if (route() !== 'player') heed(); }, 1500);
 
   /* ---------- Keep up with Stremio as pages change ---------- */
   const sync = () => {
@@ -2203,7 +2343,9 @@
     const was = root.dataset.sc;
     if (was !== now) { root.dataset.sc = now; flat(); letGo(); if (now === 'player') setOpen(false); if (now === 'collections') cameFrom = !!was; }
     if (now !== 'detail') mode('');
+    if (arabic) giveRoom();
     if (now === 'player') { liftSubs(); return; }
+    if (arabic) inArabic();
     syncMenu();
     if (now === 'board') {
       putHero();
@@ -2309,7 +2451,7 @@
     addEventListener('popstate', later);
     addEventListener('resize', later);
     // Changes this theme makes in the episode row are no news.
-    new MutationObserver((all) => { if (all.some((r) => !frontEl.contains(r.target) && !viewEl.contains(r.target))) later(); }).observe($('#app') || document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['href', 'src'] });
+    new MutationObserver((all) => { turnPage(); if (all.some((r) => !frontEl.contains(r.target) && !viewEl.contains(r.target))) later(); }).observe($('#app') || document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['href', 'src'] });
     later();
   };
   if (document.body) start(); else addEventListener('DOMContentLoaded', start);

@@ -41,7 +41,7 @@ try {
 
     Write-Host '  Done! Open "Stremio Showcase" on your desktop.' -ForegroundColor Green
     Write-Host '  The first time, sign in to Stremio again. Your library and add-ons come back with it.'
-    if ($open) { Write-Host '  Showcase is open right now: close it and open it again to see the new version.' -ForegroundColor Yellow }
+    if ($open) { Write-Host '  Showcase is open right now. Quit it next to the clock too (right-click its icon, Quit), then open it again.' -ForegroundColor Yellow }
 } catch {
     Write-Host "  That did not work: $($_.Exception.Message)" -ForegroundColor Red
     exit 1

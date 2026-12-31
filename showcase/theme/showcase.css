@@ -95,10 +95,10 @@ html.sc [class*="board-content-"] > [class*="board-row-"] { margin-top: 0 !impor
 .sc-shelf { position: absolute; left: calc(var(--u) * 5.5); right: calc(var(--u) * 5.5); bottom: calc(var(--u) * 2.4); height: calc(var(--u) * 8.6); display: flex; align-items: center; gap: calc(var(--u) * 1.4); perspective: 900px; }
 .sc-side { flex: 1 1 0; min-width: 0; height: 100%; display: flex; gap: calc(var(--u) * 1.2); }
 .sc-gap { flex: none; width: 4.8rem; height: 4.8rem; }
-.sc-tile { position: relative; flex: 1 1 0; min-width: 0; height: 100%; border-radius: calc(var(--u) * 1.1); transform: rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)); transition: transform .18s ease-out, scale .35s var(--sc-ease), box-shadow .3s; box-shadow: 0 .4em 1.4em rgba(0, 0, 0, .4); }
+.sc-tile { position: relative; flex: 1 1 0; min-width: 0; height: 100%; border-radius: calc(var(--u) * 1.1); transform: rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)) /*keep*/; transition: transform .18s ease-out, scale .35s var(--sc-ease), box-shadow .3s; box-shadow: 0 .4em 1.4em rgba(0, 0, 0, .4); }
 .sc-tile i { position: absolute; inset: 0; border-radius: inherit; background: center / cover; filter: brightness(.68); transition: filter .3s; }
 .sc-tile img { position: absolute; left: 14%; top: 22%; width: 72%; height: 56%; object-fit: contain; filter: drop-shadow(0 1px 5px rgba(0, 0, 0, .7)); }
-.sc-tile em { position: absolute; inset: 0; border-radius: inherit; background: radial-gradient(circle at var(--sx, 50%) var(--sy, 0%), rgba(255, 255, 255, .42), transparent 55%); opacity: 0; transition: opacity .3s; }
+.sc-tile em { position: absolute; inset: 0; border-radius: inherit; background: radial-gradient(circle at var(--sx, 50%) var(--sy, 0%), rgba(255, 255, 255, .42), transparent 55%) /*keep*/; opacity: 0; transition: opacity .3s; }
 .sc-tile::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .2); transition: box-shadow .25s; }
 .sc-tile.on i { filter: none; }
 .sc-tile.on { box-shadow: 0 1em 2.4em rgba(0, 0, 0, .5); }
@@ -113,10 +113,10 @@ html.sc [class*="scroll-button-"], html.sc [class*="see-all-container-"] { backg
 
 /* ---------- Posters, everywhere ---------- */
 html.sc [class*="meta-item-container-"] { perspective: 900px; padding: .8rem; }
-html.sc [class*="meta-item-container-"] [class*="poster-container-"] { border-radius: 1.05rem; transform: rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)); transition: transform .18s ease-out, scale .35s var(--sc-ease), box-shadow .25s; box-shadow: 0 .5rem 1.6rem rgba(0, 0, 0, .38); }
+html.sc [class*="meta-item-container-"] [class*="poster-container-"] { border-radius: 1.05rem; transform: rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)) /*keep*/; transition: transform .18s ease-out, scale .35s var(--sc-ease), box-shadow .25s; box-shadow: 0 .5rem 1.6rem rgba(0, 0, 0, .38); }
 html.sc [class*="poster-image-layer-"] { border-radius: inherit; overflow: hidden; transform: none !important; }
 html.sc [class*="poster-image-layer-"] img { opacity: 1; }
-html.sc [class*="meta-item-container-"] [class*="poster-container-"]::after { content: ""; position: absolute; inset: 0; z-index: 0; border-radius: inherit; pointer-events: none; background: radial-gradient(circle at var(--sx, 50%) var(--sy, 0%), rgba(255, 255, 255, .34), transparent 50%); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .18); opacity: 0; transition: opacity .3s; }
+html.sc [class*="meta-item-container-"] [class*="poster-container-"]::after { content: ""; position: absolute; inset: 0; z-index: 0; border-radius: inherit; pointer-events: none; background: radial-gradient(circle at var(--sx, 50%) var(--sy, 0%), rgba(255, 255, 255, .34), transparent 50%) /*keep*/; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .18); opacity: 0; transition: opacity .3s; }
 html.sc [class*="meta-item-container-"].hovered [class*="poster-container-"], html.sc [class*="meta-item-container-"]:focus-within [class*="poster-container-"] { scale: 1.05; box-shadow: 0 1.2rem 2.6rem rgba(0, 0, 0, .55); }
 html.sc [class*="meta-item-container-"].hovered [class*="poster-container-"]::after, html.sc [class*="meta-item-container-"]:focus-within [class*="poster-container-"]::after { opacity: 1; box-shadow: var(--sc-ring); }
 html.sc [class*="meta-item-container-"] [class*="title-label-"] { font-size: .95rem; font-weight: 600; opacity: .78; transition: opacity .2s; }
@@ -394,7 +394,7 @@ html.sc[data-sc="collections"] #app :is([class*="nav-content-container-"], [clas
 .sc-path { --pw: clamp(7rem, min(calc((100cqw - 6rem) / max(var(--n), 5) - 1.6rem), 23cqh), 14rem); position: relative; flex: none; display: flex; margin: 0; padding: 1.4rem 2.2rem 3.6rem; list-style: none; border-radius: 0 0 2rem 2rem; overflow: auto hidden; scrollbar-width: none; }
 .sc-path li { position: relative; flex: none; width: calc(var(--pw) + 1.6rem); overflow: visible; }
 .sc-path a { display: block; padding: 0 .8rem; color: inherit; text-align: center; text-decoration: none; overflow: visible; }
-.sc-poster { position: relative; display: grid; place-items: center; aspect-ratio: 2 / 3; border-radius: .95rem; background: #1a1d26; box-shadow: 0 .5rem 1.6rem rgba(0, 0, 0, .5); transform: perspective(900px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)); transition: transform .18s ease-out, scale .35s var(--sc-ease), box-shadow .25s; }
+.sc-poster { position: relative; display: grid; place-items: center; aspect-ratio: 2 / 3; border-radius: .95rem; background: #1a1d26; box-shadow: 0 .5rem 1.6rem rgba(0, 0, 0, .5); transform: perspective(900px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)) /*keep*/; transition: transform .18s ease-out, scale .35s var(--sc-ease), box-shadow .25s; }
 .sc-path a:is(:hover, :focus-visible) .sc-poster { scale: 1.05; box-shadow: 0 1.2rem 2.6rem rgba(0, 0, 0, .6); }
 .sc-poster i { position: absolute; left: .7rem; right: .7rem; bottom: .7rem; height: .36rem; border-radius: 99px; background: linear-gradient(90deg, #fff var(--p), rgba(255, 255, 255, .35) var(--p)); box-shadow: 0 0 .8rem rgba(0, 0, 0, .7); }
 .sc-step { position: relative; z-index: 1; display: grid; place-items: center; width: 2.1rem; height: 2.1rem; margin: 1rem auto .7rem; border-radius: 50%; font-size: .98rem; font-weight: 750; color: #fff; background: rgba(60, 64, 76, .95); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .22); }
@@ -632,6 +632,8 @@ html.sc[data-tight="2"] .sc-words .sc-plot:not(.whole) { -webkit-line-clamp: 1; 
 html.sc[data-tight="2"] .sc-words, html.sc[data-tight="1"] .sc-words { bottom: calc(var(--fu) * 382); }
 @media (prefers-reduced-motion: reduce) { .sc-track, .sc-still, .sc-hit, .sc-find, #sc-front .sc-ep { transition: none; } html.sc[data-front="wait"] #sc-front::before, html.sc[data-front="wait"] #sc-front::after { animation: none; } }
 html.sc[data-front="about"] [class*="hero-"] > [class*="hero-"] > [class*="description-"] { -webkit-line-clamp: 4; }
+html.sc[data-front="about"]:not([data-film], [data-tight="1"], [data-tight="2"]) [class*="hero-"] > [class*="hero-"] > [class*="logo-"] { --logo-height: min(7.4rem, calc(26rem / var(--logo-ratio, 2.58)), calc(12.6rem * var(--logo-root, .6226))); }
+html.sc[data-front="about"]:not([data-film]) [class*="hero-"] > [class*="hero-"] > [class*="spacer-"] { min-height: .5rem; }
 html.sc[data-front="sources"] [class*="content-"] > [class*="panel-"] { background: rgba(18, 20, 27, .6); }
 /* Low windows: the show's own page takes the room of the row, and its art is smaller, so every button stays in view */
 html.sc:is([data-tight="1"], [data-tight="2"])[data-front="about"] #sc-front > :not(.sc-soon) { display: none; }
@@ -817,3 +819,27 @@ html.sc :is([class*="multiselect-menu-"], [class*="menu-popup-"]) > [role="listb
 
 /* White buttons whose words were white too */
 html.sc [class*="footer-"] :is([class*="done-"], [class*="add-url-"]), html.sc [class*="footer-"] :is([class*="done-"], [class*="add-url-"]) * { color: #0b0c10; }
+
+/* ---------- Arabic ----------
+   With Stremio in Arabic the helper serves this file turned around (mirror.js), so the rules
+   here are written as if for left to right as well: "left" becomes the right-hand side. */
+@font-face { font-family: "Showcase Arabic"; src: url("/__showcase/fonts/IBMPlexSansArabic-Regular.ttf"); font-weight: 400; unicode-range: U+0600-06FF, U+0750-077F, U+08A0-08FF, U+FB50-FDFF, U+FE70-FEFF; ascent-override: 104%; descent-override: 34%; line-gap-override: 0%; size-adjust: 106%; }
+@font-face { font-family: "Showcase Arabic"; src: url("/__showcase/fonts/IBMPlexSansArabic-Medium.ttf"); font-weight: 500; unicode-range: U+0600-06FF, U+0750-077F, U+08A0-08FF, U+FB50-FDFF, U+FE70-FEFF; ascent-override: 104%; descent-override: 34%; line-gap-override: 0%; size-adjust: 106%; }
+@font-face { font-family: "Showcase Arabic"; src: url("/__showcase/fonts/IBMPlexSansArabic-SemiBold.ttf"); font-weight: 600; unicode-range: U+0600-06FF, U+0750-077F, U+08A0-08FF, U+FB50-FDFF, U+FE70-FEFF; ascent-override: 104%; descent-override: 34%; line-gap-override: 0%; size-adjust: 106%; }
+@font-face { font-family: "Showcase Arabic"; src: url("/__showcase/fonts/IBMPlexSansArabic-Bold.ttf"); font-weight: 700 900; unicode-range: U+0600-06FF, U+0750-077F, U+08A0-08FF, U+FB50-FDFF, U+FE70-FEFF; ascent-override: 104%; descent-override: 34%; line-gap-override: 0%; size-adjust: 106%; }
+html.sc-ar { font-family: PlusJakartaSans, "Showcase Arabic", Arial, Helvetica, TwemojiFlags, sans-serif; }
+html.sc-ar body { text-align: left; }
+html.sc-ar :not(.sc-logo, .sc-logo *) { letter-spacing: 0 !important; } /* Arabic letters hold hands */
+html.sc-ar [class*="ass-badge-"]::after { content: "منسّقة"; }
+/* Stremio's arrows */
+html.sc-ar[dir="rtl"] #app svg:has(> path:is([d^="M328 112 184"], [d^="m184 112 144"], [d^="M184 112l144"], [d^="M184 112"])) { scale: -1 1; }
+html.sc-ar :is([data-tall], [class*="email-label-"]) { overflow: clip !important; overflow-clip-margin: .45em; }
+html.sc-ar #sc-front .sc-ep { text-align: left; }
+html.sc-ar :is(.sc-plot, .sc-text) { padding-left: 1.1em; margin-left: -1.1em; } /* the "…" of a Latin text hangs past the edge */
+html.sc-ar [class*="hero-"] > [class*="hero-"] > [class*="description-"] { padding-left: 1.1em; margin-left: -1.1em; }
+html.sc-ar:is([data-front="about"], [data-front="sources"]) [class*="content-"] > [class*="hero-"] { margin-left: -1rem; padding-left: 1.5rem; }
+html.sc-ar .sc-words h1:dir(rtl) { line-height: 1.24; padding-bottom: .22em; }
+html.sc-ar :is(.sc-ep, .sc-gone, .sc-set, .sc-path) :is(b, strong):dir(rtl) { line-height: 1.75; margin-bottom: -.35em; }
+html.sc-ar .sc-when { padding-bottom: .2em; margin-bottom: -.2em; }
+/* A guide by the hour runs from left to right, like the player. */
+html.sc-ar [class*="guide-"] { direction: ltr; }

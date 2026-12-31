@@ -7,6 +7,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
+const mirror = require('./mirror.js');
 
 const PORT = 47470; // Keep this fixed: Stremio's sign-in is remembered per address.
 const ORIGIN = `http://localhost:${PORT}`;
@@ -91,10 +92,21 @@ const load = async (url) => {
 };
 
 const stamp = (name) => Math.floor(fs.statSync(path.join(THEME, name)).mtimeMs);
+const script = (name) => (fs.existsSync(path.join(THEME, name)) ? `<script src="/__showcase/${name}?${stamp(name)}"></script>` : '');
+
+// For Arabic: the same style sheet, turned around. Kept in memory, because it takes a moment to make.
+const turned = new Map();
+const turn = (name, css) => {
+  const old = turned.get(name);
+  if (old && old.css === css) return old.out;
+  const out = mirror(css);
+  turned.set(name, { css, out });
+  return out;
+};
 
 const page = async () => {
   const html = (await load('/')).body.toString('utf8');
-  const add = `<script>${BRIDGE}</script><link rel="stylesheet" href="/__showcase/showcase.css?${stamp('showcase.css')}"><script src="/__showcase/showcase.js?${stamp('showcase.js')}"></script>`;
+  const add = `<script>${BRIDGE}</script><link rel="stylesheet" href="/__showcase/showcase.css?${stamp('showcase.css')}">${script('arabic.js')}${script('showcase.js')}`;
   return html.replace(/src="\/\//g, 'src="https://').replace('</head>', () => `${add}</head>`);
 };
 
@@ -319,7 +331,8 @@ const server = http.createServer(async (req, res) => {
   if (req.url.startsWith('/__engine')) return engine(req, res);
   if (req.method === 'POST' && req.url === '/__showcase/sync') return syncSubs(req, res);
   if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'text/plain', 'Not allowed');
-  const url = req.url.split('?')[0];
+  const [url, query = ''] = req.url.split('?');
+  const rtl = url.endsWith('.css') && /(^|&)rtl$/.test(query);
   try {
     if (url === '/__showcase/ping') return send(res, 200, 'text/plain', 'showcase');
     const answer = { '/__showcase/skips': getSkips, '/__showcase/collections': getCollections }[url];
@@ -330,14 +343,14 @@ const server = http.createServer(async (req, res) => {
     if (url.startsWith('/__showcase/')) {
       const file = inside(THEME, decodeURIComponent(url.slice(12)));
       if (!file || !fs.existsSync(file)) return send(res, 404, 'text/plain', 'Not found');
-      return send(res, 200, TYPES[path.extname(file)] || 'application/octet-stream', fs.readFileSync(file));
+      return send(res, 200, TYPES[path.extname(file)] || 'application/octet-stream', rtl ? turn(url, fs.readFileSync(file, 'utf8')) : fs.readFileSync(file));
     }
     if (url === '/' || url === '/index.html') return send(res, 200, TYPES['.html'], await page());
     // An empty worker: the real one would keep serving an old page without the theme.
     if (url === '/service-worker.js') return send(res, 200, TYPES['.js'], "self.addEventListener('install', () => self.skipWaiting());");
     const { body, type } = await load(req.url);
     if (/\/scripts\/worker\.js$/.test(url)) return send(res, 200, TYPES['.js'], BRIDGE + body.toString('utf8'));
-    send(res, 200, type, body);
+    send(res, 200, type, rtl ? turn(url, body.toString('utf8')) : body);
   } catch (e) {
     console.error(e.message);
     send(res, e.status || 502, 'text/plain', url === '/' ? 'Stremio could not be reached. Check your internet connection, then reopen the app.' : 'Not available');
